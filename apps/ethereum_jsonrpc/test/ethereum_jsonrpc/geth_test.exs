@@ -3,9 +3,58 @@ defmodule EthereumJSONRPC.GethTest do
 
   import Mox
 
-  alias EthereumJSONRPC.Geth
+  # // SYSCOIN
+  alias EthereumJSONRPC.{FetchedBeneficiaries, Geth}
 
   setup :verify_on_exit!
+
+  # // SYSCOIN
+  describe "fetch_beneficiaries/2" do
+    setup do
+      initial_env = Application.get_all_env(:ethereum_jsonrpc)
+      on_exit(fn -> Application.put_all_env([{:ethereum_jsonrpc, initial_env}]) end)
+      EthereumJSONRPC.Case.Geth.Mox.setup()
+    end
+
+    test "maps eth_getEffectiveMinerReward response to beneficiary params", %{
+      json_rpc_named_arguments: json_rpc_named_arguments
+    } do
+      block_number = 42
+      block_quantity = EthereumJSONRPC.integer_to_quantity(block_number)
+      block_hash = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      miner = "0x1111111111111111111111111111111111111111"
+      static_reward = "0x92540be400"
+
+      expect(EthereumJSONRPC.Mox, :json_rpc, fn
+        [%{id: id, method: "eth_getEffectiveMinerReward", params: [^block_quantity]}], _ ->
+          {:ok,
+           [
+             %{
+               id: id,
+               result: %{
+                 "blockHash" => block_hash,
+                 "blockNumber" => block_quantity,
+                 "miner" => miner,
+                 "staticReward" => static_reward,
+                 "priorityFees" => "0x0",
+                 "totalReward" => static_reward
+               }
+             }
+           ]}
+      end)
+
+      assert {:ok, %FetchedBeneficiaries{errors: [], params_set: params_set}} =
+               Geth.fetch_beneficiaries([block_number], json_rpc_named_arguments)
+
+      assert MapSet.member?(params_set, %{
+               address_hash: miner,
+               address_type: :validator,
+               block_hash: block_hash,
+               block_number: block_number,
+               reward: static_reward
+             })
+    end
+  end
 
   describe "fetch_internal_transactions/2" do
     # Infura Mainnet does not support debug_traceTransaction, so this cannot be tested expect in Mox

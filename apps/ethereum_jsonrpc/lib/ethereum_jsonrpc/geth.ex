@@ -5,20 +5,87 @@ defmodule EthereumJSONRPC.Geth do
 
   require Logger
 
-  import EthereumJSONRPC, only: [id_to_params: 1, integer_to_quantity: 1, json_rpc: 2, request: 1]
+  # // SYSCOIN
+  import EthereumJSONRPC, only: [id_to_params: 1, integer_to_quantity: 1, json_rpc: 2, quantity_to_integer: 1, request: 1]
 
-  alias EthereumJSONRPC.{FetchedBalance, FetchedCode, PendingTransaction, Utility.CommonHelper}
+  # // SYSCOIN
+  alias EthereumJSONRPC.{FetchedBalance, FetchedBeneficiaries, FetchedCode, PendingTransaction, Utility.CommonHelper}
   alias EthereumJSONRPC.Geth.{Calls, PolygonTracer, Tracer}
 
   @behaviour EthereumJSONRPC.Variant
 
+  # // SYSCOIN
   @doc """
-  Block reward contract beneficiary fetching is not supported currently for Geth.
-
-  To signal to the caller that fetching is not supported, `:ignore` is returned.
+  Fetches block reward beneficiaries using custom Geth reward RPC.
   """
   @impl EthereumJSONRPC.Variant
-  def fetch_beneficiaries(_block_range, _json_rpc_named_arguments), do: :ignore
+  def fetch_beneficiaries(block_numbers, json_rpc_named_arguments)
+      when is_list(block_numbers) and is_list(json_rpc_named_arguments) do
+    id_to_params =
+      block_numbers
+      |> Enum.map(&%{block_quantity: integer_to_quantity(&1)})
+      |> id_to_params()
+
+    with {:ok, responses} <-
+           id_to_params
+           |> effective_miner_reward_requests()
+           |> json_rpc(json_rpc_named_arguments) do
+      {:ok, effective_miner_reward_responses_to_fetched_beneficiaries(responses, id_to_params)}
+    end
+  end
+
+  # // SYSCOIN
+  defp effective_miner_reward_requests(id_to_params) when is_map(id_to_params) do
+    Enum.map(id_to_params, fn {id, %{block_quantity: block_quantity}} ->
+      request(%{id: id, method: "eth_getEffectiveMinerReward", params: [block_quantity]})
+    end)
+  end
+
+  # // SYSCOIN
+  defp effective_miner_reward_responses_to_fetched_beneficiaries(responses, id_to_params) do
+    responses
+    |> EthereumJSONRPC.sanitize_responses(id_to_params)
+    |> Enum.reduce(%FetchedBeneficiaries{}, fn
+      %{id: id, result: %{"miner" => miner, "blockHash" => block_hash, "staticReward" => static_reward}},
+      %FetchedBeneficiaries{params_set: params_set} = acc ->
+        %{block_quantity: block_quantity} = Map.fetch!(id_to_params, id)
+
+        param = %{
+          address_hash: miner,
+          address_type: :validator,
+          block_hash: block_hash,
+          block_number: quantity_to_integer(block_quantity),
+          reward: static_reward
+        }
+
+        %FetchedBeneficiaries{acc | params_set: MapSet.put(params_set, param)}
+
+      %{id: id, result: nil}, %FetchedBeneficiaries{errors: errors} = acc ->
+        %{block_quantity: block_quantity} = Map.fetch!(id_to_params, id)
+        error = %{code: 404, message: "Not Found", data: %{block_quantity: block_quantity}}
+
+        %FetchedBeneficiaries{acc | errors: [error | errors]}
+
+      %{id: id, error: error}, %FetchedBeneficiaries{errors: errors} = acc ->
+        %{block_quantity: block_quantity} = Map.fetch!(id_to_params, id)
+        error_with_data = Map.put(error, :data, %{block_quantity: block_quantity})
+
+        %FetchedBeneficiaries{acc | errors: [error_with_data | errors]}
+
+      %{id: id, result: result}, %FetchedBeneficiaries{errors: errors} = acc ->
+        %{block_quantity: block_quantity} = Map.fetch!(id_to_params, id)
+
+        Logger.warning("Unexpected eth_getEffectiveMinerReward payload for id=#{id}: #{inspect(result)}")
+
+        fallback_error = %{
+          code: -32_602,
+          message: "Unexpected eth_getEffectiveMinerReward result",
+          data: %{block_quantity: block_quantity}
+        }
+
+        %FetchedBeneficiaries{acc | errors: [fallback_error | errors]}
+    end)
+  end
 
   @doc """
   Fetches the `t:Explorer.Chain.InternalTransaction.changeset/2` params.
