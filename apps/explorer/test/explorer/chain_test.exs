@@ -2093,6 +2093,27 @@ defmodule Explorer.ChainTest do
                consensus_block_hash => %Wei{value: Decimal.new(14)}
              }
     end
+
+    test "with EIP-1559 block hash only counts priority fees", %{
+      number: number
+    } do
+      consensus_block = insert(:block, number: number + 1, consensus: true, base_fee_per_gas: 7)
+
+      insert(:transaction,
+        gas_price: 13_323,
+        gas_used: 86_424,
+        cumulative_gas_used: 86_424,
+        block_number: consensus_block.number,
+        block_hash: consensus_block.hash,
+        index: 1,
+        max_fee_per_gas: 13_323,
+        max_priority_fee_per_gas: 13_316
+      )
+
+      assert Chain.gas_payment_by_block_hash([consensus_block.hash]) == %{
+               consensus_block.hash => %Wei{value: Decimal.new(1_150_821_984)}
+             }
+    end
   end
 
   describe "missing_block_number_ranges/1" do

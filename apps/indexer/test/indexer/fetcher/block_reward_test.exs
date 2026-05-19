@@ -201,6 +201,93 @@ defmodule Indexer.Fetcher.BlockRewardTest do
       assert_receive {:balance_fields, [{^miner_hash_bytes, ^block_number}]}, 500
     end
 
+    test "with Syscoin NEVM static rewards enabled imports static miner reward when trace returns no rewards", %{
+      block: %Block{
+        number: block_number,
+        miner_hash: %Hash{bytes: miner_hash_bytes} = miner_hash,
+        consensus: true
+      },
+      json_rpc_named_arguments: json_rpc_named_arguments
+    } do
+      enable_syscoin_nevm_static_rewards()
+
+      block_quantity = integer_to_quantity(block_number)
+
+      empty_trace_block_expectation(block_quantity)
+
+      assert count(Chain.Block.Reward) == 0
+      assert count(Chain.Address.CoinBalance) == 0
+
+      parent = self()
+
+      pid =
+        spawn_link(fn ->
+          receive do
+            {:"$gen_call", from, {:buffer, balance_fields, _front?}} ->
+              GenServer.reply(from, :ok)
+              send(parent, {:balance_fields, balance_fields})
+          end
+        end)
+
+      Process.register(pid, Indexer.Fetcher.CoinBalance.Catchup)
+
+      assert :ok = BlockReward.run([block_number], json_rpc_named_arguments)
+
+      value = Decimal.new("10550000000000000000")
+
+      assert [
+               %Chain.Block.Reward{
+                 address_hash: ^miner_hash,
+                 address_type: :validator,
+                 reward: %Wei{value: ^value}
+               }
+             ] = Repo.all(Chain.Block.Reward)
+
+      assert count(Chain.Address.CoinBalance) == 1
+      assert_receive {:balance_fields, [{^miner_hash_bytes, ^block_number}]}, 500
+    end
+
+    test "with Syscoin NEVM static rewards enabled replaces zero validator reward from trace", %{
+      block: %Block{
+        hash: block_hash,
+        number: block_number,
+        miner_hash: miner_hash,
+        consensus: true
+      },
+      json_rpc_named_arguments: json_rpc_named_arguments
+    } do
+      enable_syscoin_nevm_static_rewards()
+
+      block_quantity = integer_to_quantity(block_number)
+
+      trace_block_expectation(block_quantity, miner_hash, block_hash, block_number, "0x0")
+
+      parent = self()
+
+      pid =
+        spawn_link(fn ->
+          receive do
+            {:"$gen_call", from, {:buffer, balance_fields, _front?}} ->
+              GenServer.reply(from, :ok)
+              send(parent, {:balance_fields, balance_fields})
+          end
+        end)
+
+      Process.register(pid, Indexer.Fetcher.CoinBalance.Catchup)
+
+      assert :ok = BlockReward.run([block_number], json_rpc_named_arguments)
+
+      value = Decimal.new("10550000000000000000")
+
+      assert [
+               %Chain.Block.Reward{
+                 address_hash: ^miner_hash,
+                 address_type: :validator,
+                 reward: %Wei{value: ^value}
+               }
+             ] = Repo.all(Chain.Block.Reward)
+    end
+
     test "with consensus block without reward with new address adds rewards for all addresses", %{
       block: %Block{
         hash: block_hash,
@@ -470,6 +557,45 @@ defmodule Indexer.Fetcher.BlockRewardTest do
       :timer.sleep(100)
       do_wait_until(parent, ref, producer)
     end
+  end
+
+  defp enable_syscoin_nevm_static_rewards do
+    original_config = Application.get_env(:indexer, BlockReward)
+
+    Application.put_env(
+      :indexer,
+      BlockReward,
+      Keyword.merge(original_config || [], [
+        syscoin_nevm_static_rewards_enabled?: true,
+        syscoin_nevm_static_block_reward_wei: 10_550_000_000_000_000_000,
+        syscoin_nevm_static_reward_start_block: 0
+      ])
+    )
+
+    on_exit(fn -> Application.put_env(:indexer, BlockReward, original_config) end)
+  end
+
+  defp empty_trace_block_expectation(block_quantity) do
+    expect(EthereumJSONRPC.Mox, :json_rpc, fn [
+                                                %{
+                                                  id: id,
+                                                  jsonrpc: "2.0",
+                                                  method: "trace_block",
+                                                  params: [^block_quantity]
+                                                }
+                                              ],
+                                              _ ->
+      {
+        :ok,
+        [
+          %{
+            id: id,
+            jsonrpc: "2.0",
+            result: []
+          }
+        ]
+      }
+    end)
   end
 
   defp trace_block_expectation(block_quantity, miner_hash, block_hash, block_number, value) do
