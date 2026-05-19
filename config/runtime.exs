@@ -1113,7 +1113,13 @@ config :indexer, Indexer.Block.Catchup.Fetcher,
 
 config :indexer, Indexer.Fetcher.BlockReward,
   batch_size: ConfigHelper.parse_integer_env_var("INDEXER_BLOCK_REWARD_BATCH_SIZE", 10),
-  concurrency: ConfigHelper.parse_integer_env_var("INDEXER_BLOCK_REWARD_CONCURRENCY", 4)
+  concurrency: ConfigHelper.parse_integer_env_var("INDEXER_BLOCK_REWARD_CONCURRENCY", 4),
+  syscoin_nevm_static_rewards_enabled?:
+    ConfigHelper.parse_bool_env_var("INDEXER_SYSCOIN_NEVM_STATIC_REWARDS_ENABLED", "false"),
+  syscoin_nevm_static_block_reward_wei:
+    ConfigHelper.parse_integer_env_var("INDEXER_SYSCOIN_NEVM_STATIC_BLOCK_REWARD_WEI", 10_550_000_000_000_000_000),
+  syscoin_nevm_static_reward_start_block:
+    ConfigHelper.parse_integer_env_var("INDEXER_SYSCOIN_NEVM_STATIC_REWARD_START_BLOCK", 0)
 
 config :indexer, Indexer.Fetcher.TokenInstance.Helper,
   base_uri_retry?: ConfigHelper.parse_bool_env_var("INDEXER_TOKEN_INSTANCE_USE_BASE_URI_RETRY"),

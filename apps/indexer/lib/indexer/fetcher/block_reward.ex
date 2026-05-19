@@ -120,6 +120,7 @@ defmodule Indexer.Fetcher.BlockReward do
   defp run_fetched_beneficiaries(%FetchedBeneficiaries{params_set: params_set, errors: errors}, hash_string_by_number) do
     params_set
     |> filter_consensus_params(hash_string_by_number)
+    |> maybe_add_syscoin_nevm_static_rewards(hash_string_by_number, errors)
     |> case do
       [] ->
         retry_errors(errors)
@@ -154,6 +155,94 @@ defmodule Indexer.Fetcher.BlockReward do
         end
     end
   end
+
+  defp maybe_add_syscoin_nevm_static_rewards(beneficiaries_params, hash_string_by_number, errors) do
+    if syscoin_nevm_static_rewards_enabled?() do
+      beneficiaries_params
+      |> replace_zero_validator_rewards()
+      |> add_missing_syscoin_nevm_static_rewards(hash_string_by_number, errors)
+    else
+      beneficiaries_params
+    end
+  end
+
+  defp replace_zero_validator_rewards(beneficiaries_params) do
+    Enum.map(beneficiaries_params, fn
+      %{address_type: :validator, block_number: block_number, reward: reward} = beneficiary ->
+        if syscoin_nevm_static_reward_block?(block_number) && zero_reward?(reward) do
+          %{beneficiary | reward: syscoin_nevm_static_reward_quantity()}
+        else
+          beneficiary
+        end
+
+      beneficiary ->
+        beneficiary
+    end)
+  end
+
+  defp add_missing_syscoin_nevm_static_rewards(beneficiaries_params, hash_string_by_number, errors) do
+    numbers_with_validator_rewards =
+      beneficiaries_params
+      |> Enum.filter(&(&1.address_type == :validator && !zero_reward?(&1.reward)))
+      |> Enum.map(& &1.block_number)
+      |> MapSet.new()
+
+    error_numbers =
+      errors
+      |> fetched_beneficiaries_errors_to_entries()
+      |> MapSet.new()
+
+    missing_reward_numbers =
+      hash_string_by_number
+      |> Map.keys()
+      |> Enum.reject(&MapSet.member?(numbers_with_validator_rewards, &1))
+      |> Enum.reject(&MapSet.member?(error_numbers, &1))
+      |> Enum.filter(&syscoin_nevm_static_reward_block?/1)
+
+    synthetic_rewards =
+      missing_reward_numbers
+      |> Chain.block_reward_context_by_number()
+      |> Enum.map(fn {block_number, %{hash: block_hash, miner_hash: miner_hash}} ->
+        %{
+          address_hash: to_string(miner_hash),
+          address_type: :validator,
+          block_hash: to_string(block_hash),
+          block_number: block_number,
+          reward: syscoin_nevm_static_reward_quantity()
+        }
+      end)
+
+    beneficiaries_params ++ synthetic_rewards
+  end
+
+  defp syscoin_nevm_static_rewards_enabled? do
+    block_reward_config()[:syscoin_nevm_static_rewards_enabled?] || false
+  end
+
+  defp syscoin_nevm_static_reward_block?(block_number) do
+    block_number >= syscoin_nevm_static_reward_start_block()
+  end
+
+  defp syscoin_nevm_static_reward_start_block do
+    block_reward_config()[:syscoin_nevm_static_reward_start_block] || 0
+  end
+
+  defp syscoin_nevm_static_reward_quantity do
+    "0x" <> (syscoin_nevm_static_block_reward_wei() |> Integer.to_string(16))
+  end
+
+  defp syscoin_nevm_static_block_reward_wei do
+    block_reward_config()[:syscoin_nevm_static_block_reward_wei] || 0
+  end
+
+  defp block_reward_config do
+    Application.get_env(:indexer, __MODULE__, [])
+  end
+
+  defp zero_reward?(%Wei{value: value}), do: Decimal.equal?(value, 0)
+  defp zero_reward?(reward) when is_integer(reward), do: reward == 0
+  defp zero_reward?(reward) when is_binary(reward), do: reward in ["", "0x", "0x0", "0"]
+  defp zero_reward?(_reward), do: false
 
   defp filter_consensus_params(params_set, hash_string_by_number) do
     Enum.filter(params_set, fn %{block_number: block_number, block_hash: block_hash} ->

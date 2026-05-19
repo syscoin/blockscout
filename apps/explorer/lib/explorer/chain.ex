@@ -363,10 +363,42 @@ defmodule Explorer.Chain do
     Repo.aggregate(Block, :count, :hash)
   end
 
+  defmacrop validator_gas_payment(base_fee_per_gas, gas_used, gas_price, max_fee_per_gas, max_priority_fee_per_gas) do
+    quote do
+      fragment(
+        """
+        CASE
+          WHEN ? IS NULL THEN ? * ?
+          WHEN COALESCE(?, ?) = 0 THEN 0
+          WHEN COALESCE(?, ?) - ? < COALESCE(?, ?) THEN (COALESCE(?, ?) - ?) * ?
+          ELSE COALESCE(?, ?) * ?
+        END
+        """,
+        unquote(base_fee_per_gas),
+        unquote(gas_used),
+        unquote(gas_price),
+        unquote(max_fee_per_gas),
+        unquote(gas_price),
+        unquote(max_fee_per_gas),
+        unquote(gas_price),
+        unquote(base_fee_per_gas),
+        unquote(max_priority_fee_per_gas),
+        unquote(gas_price),
+        unquote(max_fee_per_gas),
+        unquote(gas_price),
+        unquote(base_fee_per_gas),
+        unquote(gas_used),
+        unquote(max_priority_fee_per_gas),
+        unquote(gas_price),
+        unquote(gas_used)
+      )
+    end
+  end
+
   @doc """
   The `t:Explorer.Chain.Wei.t/0` paid to the miners of the `t:Explorer.Chain.Block.t/0`s with `hash`
-  `Explorer.Chain.Hash.Full.t/0` by the signers of the transactions in those blocks to cover the gas fee
-  (`gas_used * gas_price`).
+  `Explorer.Chain.Hash.Full.t/0` by the signers of the transactions in those blocks. For EIP-1559 blocks,
+  this is the priority fee only because the base fee is burned.
   """
   @spec gas_payment_by_block_hash([Hash.Full.t()]) :: %{Hash.Full.t() => Wei.t()}
   def gas_payment_by_block_hash(block_hashes) when is_list(block_hashes) do
@@ -374,9 +406,29 @@ defmodule Explorer.Chain do
       if DenormalizationHelper.transactions_denormalization_finished?() do
         from(
           transaction in Transaction,
-          where: transaction.block_hash in ^block_hashes and transaction.block_consensus == true,
+          join: block in Block,
+          on: block.hash == transaction.block_hash,
+          where:
+            transaction.block_hash in ^block_hashes and transaction.block_consensus == true and
+              block.consensus == true,
           group_by: transaction.block_hash,
-          select: {transaction.block_hash, %Wei{value: coalesce(sum(transaction.gas_used * transaction.gas_price), 0)}}
+          select:
+            {transaction.block_hash,
+             %Wei{
+               value:
+                 coalesce(
+                   sum(
+                     validator_gas_payment(
+                       block.base_fee_per_gas,
+                       transaction.gas_used,
+                       transaction.gas_price,
+                       transaction.max_fee_per_gas,
+                       transaction.max_priority_fee_per_gas
+                     )
+                   ),
+                   0
+                 )
+             }}
         )
       else
         from(
@@ -384,7 +436,23 @@ defmodule Explorer.Chain do
           left_join: transaction in assoc(block, :transactions),
           where: block.hash in ^block_hashes and block.consensus == true,
           group_by: block.hash,
-          select: {block.hash, %Wei{value: coalesce(sum(transaction.gas_used * transaction.gas_price), 0)}}
+          select:
+            {block.hash,
+             %Wei{
+               value:
+                 coalesce(
+                   sum(
+                     validator_gas_payment(
+                       block.base_fee_per_gas,
+                       transaction.gas_used,
+                       transaction.gas_price,
+                       transaction.max_fee_per_gas,
+                       transaction.max_priority_fee_per_gas
+                     )
+                   ),
+                   0
+                 )
+             }}
         )
       end
 
@@ -400,7 +468,6 @@ defmodule Explorer.Chain do
 
     Map.merge(initial_gas_payments, existing_data)
   end
-
   def timestamp_by_block_hash(block_hashes) when is_list(block_hashes) do
     query =
       from(
@@ -1402,6 +1469,29 @@ defmodule Explorer.Chain do
       from(block in Block,
         where: block.consensus == true and block.number in ^block_numbers,
         select: {block.number, block.hash}
+      )
+
+    query
+    |> Repo.all()
+    |> Enum.into(%{})
+  end
+
+  @doc """
+  Maps `block_number`s to the fields needed to synthesize chain-specific block rewards.
+
+  Does not include non-consensus blocks.
+  """
+  @spec block_reward_context_by_number([Block.block_number()]) :: %{
+          Block.block_number() => %{
+            hash: Hash.Full.t(),
+            miner_hash: Hash.Address.t()
+          }
+        }
+  def block_reward_context_by_number(block_numbers) when is_list(block_numbers) do
+    query =
+      from(block in Block,
+        where: block.consensus == true and block.number in ^block_numbers,
+        select: {block.number, %{hash: block.hash, miner_hash: block.miner_hash}}
       )
 
     query
