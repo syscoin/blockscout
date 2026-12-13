@@ -913,6 +913,8 @@ defmodule Explorer.EthRPC do
     end
   end
 
+  defp render_transaction_receipt(%Transaction{block_hash: nil}), do: {:ok, nil}
+
   defp render_transaction_receipt(transaction) do
     {:ok, status} = Status.dump(transaction.status)
 

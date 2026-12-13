@@ -39,6 +39,7 @@ defmodule Explorer.Chain.Import.Runner.TransactionsTest do
       assert [%{type: 6}] = Explorer.Etherscan.list_pending_transactions(changes.to_address_hash)
       assert {:ok, %{"type" => "0x6", "to" => nil} = rpc} = Explorer.EthRPC.eth_get_transaction_by_hash(hash)
       assert Map.take(rpc, ~w(r s v yParity)) == %{}
+      assert {:ok, nil} = Explorer.EthRPC.eth_get_transaction_receipt(hash)
     end
 
     test "transaction's created_contract_code_indexed_at is modified on update" do
