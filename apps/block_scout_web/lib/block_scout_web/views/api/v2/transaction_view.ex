@@ -781,7 +781,7 @@ defmodule BlockScoutWeb.API.V2.TransactionView do
         :contract_creation
       ) do
     types =
-      if is_nil(to_address_hash) do
+      if is_nil(to_address_hash) and not Transaction.zksys_frame?(transaction) do
         [:contract_creation | types]
       else
         types

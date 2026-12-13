@@ -3817,7 +3817,11 @@ defmodule Explorer.Chain do
   def apply_filter_by_type_to_transactions_inner(dynamic_query, _, query), do: {dynamic_query, query}
 
   def filter_contract_creation_dynamic(dynamic) do
-    dynamic([transaction], ^dynamic or is_nil(transaction.to_address_hash))
+    if Application.get_env(:block_scout_web, :chain_id) == "5757" do
+      dynamic([tx], ^dynamic or (is_nil(tx.to_address_hash) and (is_nil(tx.type) or tx.type != 6)))
+    else
+      dynamic([transaction], ^dynamic or is_nil(transaction.to_address_hash))
+    end
   end
 
   def filter_transaction_dynamic(dynamic) do

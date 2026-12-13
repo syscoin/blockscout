@@ -74,12 +74,12 @@ defmodule BlockScoutWeb.AddressView do
   end
 
   def address_partial_selector(
-        %Transaction{to_address_hash: nil, created_contract_address_hash: nil},
+        %Transaction{to_address_hash: nil, created_contract_address_hash: nil} = tx,
         :to,
         _current_address,
         _truncate
       ) do
-    gettext("Contract Address Pending")
+    if Transaction.zksys_frame?(tx), do: gettext("Frame transaction"), else: gettext("Contract Address Pending")
   end
 
   def address_partial_selector(

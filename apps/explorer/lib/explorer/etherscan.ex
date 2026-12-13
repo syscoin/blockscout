@@ -411,6 +411,7 @@ defmodule Explorer.Etherscan do
     nonce
     status
     to_address_hash
+    type
     value
     revert_reason
   )a
@@ -427,6 +428,7 @@ defmodule Explorer.Etherscan do
     input
     nonce
     to_address_hash
+    type
     value
     inserted_at
   )a

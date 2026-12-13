@@ -309,7 +309,7 @@ defmodule BlockScoutWeb.TransactionView do
     end
   end
 
-  def contract_creation?(%Transaction{to_address: nil}), do: true
+  def contract_creation?(%Transaction{to_address: nil} = tx), do: not Transaction.zksys_frame?(tx)
 
   def contract_creation?(_), do: false
 

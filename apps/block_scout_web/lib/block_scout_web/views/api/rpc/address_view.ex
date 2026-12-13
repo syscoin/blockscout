@@ -94,6 +94,11 @@ defmodule BlockScoutWeb.API.RPC.AddressView do
     }
   end
 
+  # A Frame can have no single recipient without creating a contract.
+  defp put_frame_type(row, tx) do
+    if Transaction.zksys_frame?(tx), do: Map.put(row, "type", "6"), else: row
+  end
+
   defp prepare_pending_transaction(transaction) do
     %{
       "hash" => "#{transaction.hash}",
@@ -108,6 +113,7 @@ defmodule BlockScoutWeb.API.RPC.AddressView do
       "cumulativeGasUsed" => "#{transaction.cumulative_gas_used}",
       "gasUsed" => "#{transaction.gas_used}"
     }
+    |> put_frame_type(transaction)
   end
 
   defp prepare_transaction(transaction) do
@@ -132,6 +138,7 @@ defmodule BlockScoutWeb.API.RPC.AddressView do
       "confirmations" => "#{transaction.confirmations}",
       "methodId" => Transaction.method_id(transaction)
     }
+    |> put_frame_type(transaction)
   end
 
   defp prepare_internal_transaction(internal_transaction) do
