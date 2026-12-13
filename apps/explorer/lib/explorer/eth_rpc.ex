@@ -860,6 +860,10 @@ defmodule Explorer.EthRPC do
     )
   end
 
+  # The explorer indexes a unique application target. The RPC envelope and
+  # receipt still have no top-level recipient for a Frame.
+  defp rpc_to(tx), do: if(Transaction.zksys_frame?(tx), do: nil, else: tx.to_address_hash)
+
   defp render_transaction(transaction) do
     result =
       %{
@@ -871,7 +875,7 @@ defmodule Explorer.EthRPC do
         "hash" => transaction.hash,
         "input" => transaction.input,
         "nonce" => encode_quantity(transaction.nonce),
-        "to" => transaction.to_address_hash,
+        "to" => rpc_to(transaction),
         "transactionIndex" => encode_quantity(transaction.index),
         "value" => transaction.value |> Wei.to(:wei) |> encode_quantity(),
         "type" => encode_quantity(transaction.type) || "0x0",
@@ -930,7 +934,7 @@ defmodule Explorer.EthRPC do
         "logs" => Enum.map(transaction.logs, &render_log(&1, transaction)),
         "logsBloom" => "0x" <> (transaction.logs |> BloomFilter.logs_bloom() |> Base.encode16(case: :lower)),
         "status" => encode_quantity(status),
-        "to" => transaction.to_address_hash,
+        "to" => rpc_to(transaction),
         "transactionHash" => transaction.hash,
         "transactionIndex" => encode_quantity(transaction.index),
         "type" => encode_quantity(transaction.type) || "0x0"
