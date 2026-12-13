@@ -107,7 +107,7 @@ defmodule BlockScoutWeb.API.RPC.AddressView do
       "to" => "#{transaction.to_address_hash}",
       "value" => "#{transaction.value.value}",
       "gas" => "#{transaction.gas}",
-      "gasPrice" => "#{transaction.gas_price.value}",
+      "gasPrice" => "#{transaction.gas_price && transaction.gas_price.value}",
       "input" => "#{transaction.input}",
       "contractAddress" => "#{transaction.created_contract_address_hash}",
       "cumulativeGasUsed" => "#{transaction.cumulative_gas_used}",

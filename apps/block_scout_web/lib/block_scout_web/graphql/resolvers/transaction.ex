@@ -5,6 +5,10 @@ defmodule BlockScoutWeb.GraphQL.Resolvers.Transaction do
   alias Explorer.{GraphQL, Repo}
   alias Explorer.Chain.{Address, TokenTransfer}
 
+  def signature_field(transaction, field) do
+    {:ok, if(Explorer.Chain.Transaction.zksys_frame?(transaction), do: nil, else: Map.fetch!(transaction, field))}
+  end
+
   def get_by(_, %{hash: hash}, _),
     do: GraphQL.get_transaction_by_hash(hash)
 

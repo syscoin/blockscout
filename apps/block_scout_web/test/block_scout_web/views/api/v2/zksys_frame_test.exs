@@ -15,12 +15,12 @@ defmodule BlockScoutWeb.API.V2.ZkSysFrameTest do
     wei = Wei.from(Decimal.new(1), :wei)
 
     tx =
-      %Transaction{type: 6, gas_price: wei, value: wei, status: :ok}
+      %Transaction{type: 6, value: wei, status: :ok}
       |> Map.from_struct()
       |> Map.merge(%{block_timestamp: DateTime.utc_now(), confirmations: 1})
 
     for view <- ["txlist.json", "pendingtxlist.json"] do
-      assert %{"result" => [%{"type" => "6", "to" => "", "contractAddress" => ""}]} =
+      assert %{"result" => [%{"type" => "6", "to" => "", "contractAddress" => "", "gasPrice" => ""}]} =
                AddressView.render(view, %{transactions: [tx]})
 
       %{"result" => [ordinary]} = AddressView.render(view, %{transactions: [%{tx | type: 2}]})

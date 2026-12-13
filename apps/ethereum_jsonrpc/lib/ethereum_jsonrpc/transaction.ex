@@ -319,6 +319,8 @@ defmodule EthereumJSONRPC.Transaction do
          %{"chainId" => 5757, "frameProfile" => "eip8141", "frames" => frames}
        )
        when is_list(frames) and is_binary(sender) do
+    # Frames carry no ECDSA signature. The shared transactions table requires r, s and v.
+    params = Map.merge(%{r: 0, s: 0, v: 0}, params)
     sender = String.downcase(sender)
 
     targets =

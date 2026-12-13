@@ -879,13 +879,10 @@ defmodule Explorer.EthRPC do
         "transactionIndex" => encode_quantity(transaction.index),
         "value" => transaction.value |> Wei.to(:wei) |> encode_quantity(),
         "type" => encode_quantity(transaction.type) || "0x0",
-        "chainId" => chain_id(),
-        "v" => encode_quantity(transaction.v),
-        "r" => encode_quantity(transaction.r),
-        "s" => encode_quantity(transaction.s)
+        "chainId" => chain_id()
       }
       |> maybe_add_eip_1559_fields(transaction)
-      |> maybe_add_y_parity(transaction)
+      |> maybe_add_signature(transaction)
       |> maybe_add_signed_authorizations(transaction)
       |> maybe_add_chain_type_extra_transaction_info_properties(transaction)
       |> maybe_add_access_list(transaction)
@@ -956,13 +953,14 @@ defmodule Explorer.EthRPC do
 
   defp maybe_add_eip_1559_fields(props, _), do: props
 
-  # yParity shouldn't be added for legacy (type 0) and is_nil(type) transactions
-  defp maybe_add_y_parity(props, %Transaction{type: type, v: v}) when not is_nil(type) and type > 0 do
-    props
-    |> Map.put("yParity", encode_quantity(v))
+  defp maybe_add_signature(props, %Transaction{type: type, r: r, s: s, v: v} = tx) do
+    if Transaction.zksys_frame?(tx) do
+      props
+    else
+      signed = Map.merge(props, %{"r" => encode_quantity(r), "s" => encode_quantity(s), "v" => encode_quantity(v)})
+      if is_integer(type) and type > 0, do: Map.put(signed, "yParity", signed["v"]), else: signed
+    end
   end
-
-  defp maybe_add_y_parity(props, %Transaction{type: _type}), do: props
 
   defp maybe_add_signed_authorizations(props, %Transaction{type: 4, signed_authorizations: signed_authorizations}) do
     prepared_signed_authorizations =
