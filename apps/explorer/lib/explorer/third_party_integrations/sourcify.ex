@@ -12,21 +12,49 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
   @no_metadata_message "Sourcify did not return metadata"
   @failed_verification_message "Unsuccessful Sourcify verification"
 
-  def check_by_address(address_hash_string) do
-    chain_id = config(__MODULE__, :chain_id)
-    params = [addresses: address_hash_string, chainIds: chain_id]
-    http_get_request(check_by_address_url(), params)
+  def check_by_address(address) do
+    case lookup(address, []) do
+      {:ok, "full", result} -> {:ok, result}
+      {:ok, "partial", _} -> {:error, "partial"}
+      error -> error
+    end
   end
 
-  def check_by_address_any(address_hash_string) do
-    get_metadata_full_url = get_metadata_any_url() <> "/" <> address_hash_string
-    http_get_request(get_metadata_full_url, [])
+  def check_by_address_any(address), do: lookup(address, fields: "metadata,sources")
+
+  def get_metadata(address) do
+    case check_by_address_any(address) do
+      {:ok, "full", result} -> {:ok, result}
+      _ -> {:error, %{"error" => @no_metadata_message}}
+    end
   end
 
-  def get_metadata(address_hash_string) do
-    get_metadata_full_url = get_metadata_url() <> "/" <> address_hash_string
-    http_get_request(get_metadata_full_url, [])
+  defp lookup(address, params) do
+    chain = to_string(config(__MODULE__, :chain_id))
+
+    with true <- is_binary(address) and Regex.match?(~r/\A0x[0-9a-fA-F]{40}\z/, address),
+         true <- Regex.match?(~r/\A[0-9]+\z/, chain),
+         url = "#{base_server_url()}/v2/contract/#{chain}/#{address}",
+         {:ok, %{status_code: 200, body: body}} <- HttpClient.get(url, [], params: params),
+         {:ok, %{"chainId" => ^chain, "address" => returned} = contract} when is_binary(returned) <- Jason.decode(body),
+         true <- String.downcase(returned) == String.downcase(address) do
+      match_status(contract)
+    else
+      _ -> {:error, "Contract is not verified"}
+    end
   end
+
+  # Only exact deployed bytecode can take the existing full-verification path.
+  defp match_status(%{"match" => "exact_match", "runtimeMatch" => "exact_match", "creationMatch" => creation} = result)
+       when creation in ["exact_match", nil],
+       do: {:ok, "full", result}
+
+  defp match_status(%{"match" => status, "runtimeMatch" => runtime, "creationMatch" => creation} = result)
+       when status in ["match", "exact_match"] and runtime in ["match", "exact_match"] and
+              creation in ["match", "exact_match", nil],
+       do: {:ok, "partial", result}
+
+  defp match_status(_), do: {:error, "Contract is not verified"}
 
   def verify(address_hash_string, files, chosen_contract) do
     if RustVerifierInterface.enabled?() do
@@ -151,36 +179,12 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
     end
   end
 
-  def http_get_request(url, params) do
-    request = HttpClient.get(url, [], params: params)
-
-    case request do
-      {:ok, %{body: body, status_code: 200}} ->
-        process_sourcify_response(url, body)
-
-      {:ok, %{body: body, status_code: status_code}} when status_code in 400..526 ->
-        parse_http_error_response(body)
-
-      {:ok, %{status_code: status_code}} when status_code in 300..308 ->
-        {:error, "Sourcify redirected"}
-
-      {:ok, %{status_code: _status_code}} ->
-        {:error, "Sourcify unexpected status code"}
-
-      {:error, reason} ->
-        {:error, reason}
-
-      _ ->
-        {:error, "Unexpected response from Sourcify"}
-    end
-  end
-
   def http_post_request(url, body) do
     request = Tesla.post(url, body)
 
     case request do
       {:ok, %Tesla.Env{body: body}} ->
-        process_sourcify_response(url, body)
+        parse_verify_http_response(body)
 
       _ ->
         {:error, "Unexpected response from Sourcify verify method"}
@@ -193,32 +197,10 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
 
     case request do
       {:ok, %{body: body, status_code: 200}} ->
-        process_sourcify_response(url, body)
+        parse_verify_http_response(body)
 
       _ ->
         {:error, "Unexpected response from Sourcify verify method"}
-    end
-  end
-
-  defp process_sourcify_response(url, body) do
-    cond do
-      url =~ "check-by-addresses" ->
-        parse_check_by_address_http_response(body)
-
-      url =~ "/verify" ->
-        parse_verify_http_response(body)
-
-      url =~ "/sourcify/sources:verify" ->
-        parse_verify_http_response(body)
-
-      url =~ "/files/any" ->
-        parse_get_metadata_any_http_response(body)
-
-      url =~ "/files/" ->
-        parse_get_metadata_http_response(body)
-
-      true ->
-        {:error, body}
     end
   end
 
@@ -245,173 +227,54 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
     end
   end
 
-  defp parse_check_by_address_http_response(body) do
-    body_json = ExplorerHelper.decode_json(body)
+  defguardp present_string(value) when is_binary(value) and byte_size(value) > 0
 
-    case body_json do
-      [%{"status" => "perfect"}] ->
-        {:ok, body_json}
+  def parse_params_from_sourcify(address, %{"metadata" => metadata, "sources" => sources}) when is_map(sources) do
+    with %{
+           "compiler" => %{"version" => version},
+           "output" => %{"abi" => abi},
+           "settings" => %{"compilationTarget" => target, "optimizer" => optimizer} = settings
+         }
+         when present_string(version) and is_list(abi) and is_map(target) and is_map(optimizer) <- metadata,
+         [{path, name}] when present_string(path) and present_string(name) <- Map.to_list(target),
+         %{^path => %{"content" => code}} when present_string(code) <- sources,
+         true <- Enum.all?(sources, &valid_source?/1) do
+      runs = optimizer["runs"]
 
-      [%{"status" => "false"}] ->
-        {:error, "Contract is not verified"}
+      params = %{
+        "name" => name,
+        "compiler_version" => "v" <> version,
+        "contract_source_code" => code,
+        "evm_version" => settings["evmVersion"],
+        "optimization" => optimizer["enabled"],
+        "optimization_runs" =>
+          if(Application.get_env(:explorer, :chain_type) == :zksync, do: to_string(runs), else: runs),
+        "external_libraries" => settings["libraries"],
+        "verified_via_sourcify" => true,
+        "compiler_settings" => settings
+      }
 
-      [%{"status" => unknown_status}] ->
-        {:error, unknown_status}
+      secondary =
+        for {file, %{"content" => content}} <- sources, file != path do
+          %{"address_hash" => address, "file_name" => file, "contract_source_code" => content}
+        end
 
-      body ->
-        {:error, body}
-    end
-  end
-
-  defp parse_get_metadata_http_response(body) do
-    body_json = ExplorerHelper.decode_json(body)
-
-    case body_json do
-      %{"message" => message, "errors" => errors} ->
-        {:error, "#{message}: #{ExplorerHelper.decode_json(errors)}"}
-
-      metadata ->
-        {:ok, metadata}
-    end
-  end
-
-  defp parse_get_metadata_any_http_response(body) do
-    body_json = ExplorerHelper.decode_json(body)
-
-    case body_json do
-      %{"message" => message, "errors" => errors} ->
-        {:error, "#{message}: #{ExplorerHelper.decode_json(errors)}"}
-
-      %{"status" => status, "files" => metadata} ->
-        {:ok, status, metadata}
-
-      _ ->
-        {:error, "Unknown Error"}
-    end
-  end
-
-  @invalid_json_response "invalid http error json response"
-  defp parse_http_error_response(body) do
-    body_json = ExplorerHelper.decode_json(body)
-
-    if is_map(body_json) do
-      error = body_json["error"]
-
-      parse_http_error_response_internal(error)
+      %{
+        "params_to_publish" => params,
+        "abi" => abi,
+        "secondary_sources" => secondary,
+        "compilation_target_file_path" => path,
+        "compilation_target_file_name" => Path.basename(path)
+      }
     else
-      parse_http_error_response_internal(body)
+      _ -> {:error, :metadata}
     end
   end
 
-  defp parse_http_error_response_internal(nil), do: {:error, @invalid_json_response}
+  def parse_params_from_sourcify(_, _), do: {:error, :metadata}
 
-  defp parse_http_error_response_internal(data), do: {:error, data}
-
-  def parse_params_from_sourcify(address_hash_string, verification_metadata) do
-    filtered_files =
-      verification_metadata
-      |> Enum.filter(&(Map.get(&1, "name") == "metadata.json"))
-
-    if Enum.empty?(filtered_files) do
-      {:error, :metadata}
-    else
-      verification_metadata_json = Enum.fetch!(filtered_files, 0)
-
-      full_params_initial = parse_json_from_sourcify_for_insertion(verification_metadata_json)
-
-      verification_metadata_sol =
-        verification_metadata
-        |> Enum.filter(fn %{"name" => name, "content" => _content} -> name =~ ".sol" end)
-
-      verification_metadata_sol
-      |> Enum.reduce(full_params_initial, fn %{"name" => name, "content" => content, "path" => _path} = param,
-                                             full_params_acc ->
-        construct_params_from_sourcify(name, full_params_acc, content, param, address_hash_string)
-      end)
-    end
-  end
-
-  defp construct_params_from_sourcify(name, full_params_acc, content, param, address_hash_string) do
-    compilation_target_file_name = Map.get(full_params_acc, "compilation_target_file_name")
-
-    {params_to_publish, secondary_sources} =
-      if String.downcase(name) == String.downcase(compilation_target_file_name) do
-        params_to_publish = extract_primary_source_code(content, Map.get(full_params_acc, "params_to_publish"))
-        {params_to_publish, Map.get(full_params_acc, "secondary_sources")}
-      else
-        secondary_sources = [
-          prepare_additional_source(address_hash_string, param) | Map.get(full_params_acc, "secondary_sources")
-        ]
-
-        {Map.get(full_params_acc, "params_to_publish"), secondary_sources}
-      end
-
-    %{
-      "params_to_publish" => params_to_publish,
-      "abi" => Map.get(full_params_acc, "abi"),
-      "secondary_sources" => secondary_sources,
-      "compilation_target_file_path" => Map.get(full_params_acc, "compilation_target_file_path"),
-      "compilation_target_file_name" => compilation_target_file_name
-    }
-  end
-
-  defp parse_json_from_sourcify_for_insertion(verification_metadata_json) do
-    %{"name" => _, "content" => content} = verification_metadata_json
-    content_json = ExplorerHelper.decode_json(content)
-    compiler_version = "v" <> (content_json |> Map.get("compiler") |> Map.get("version"))
-    abi = content_json |> Map.get("output") |> Map.get("abi")
-    settings = Map.get(content_json, "settings")
-    compilation_target_file_path = settings |> Map.get("compilationTarget") |> Map.keys() |> Enum.at(0)
-    compilation_target_file_name = compilation_target_file_path |> String.split("/") |> Enum.at(-1)
-    contract_name = settings |> Map.get("compilationTarget") |> Map.get("#{compilation_target_file_path}")
-    optimizer = Map.get(settings, "optimizer")
-
-    runs =
-      optimizer
-      |> Map.get("runs")
-      |> (&if(Application.get_env(:explorer, :chain_type) == :zksync,
-            do: to_string(&1),
-            else: &1
-          )).()
-
-    params =
-      %{}
-      |> Map.put("name", contract_name)
-      |> Map.put("compiler_version", compiler_version)
-      |> Map.put("evm_version", Map.get(settings, "evmVersion"))
-      |> Map.put("optimization", Map.get(optimizer, "enabled"))
-      |> Map.put("optimization_runs", runs)
-      |> Map.put("external_libraries", Map.get(settings, "libraries"))
-      |> Map.put("verified_via_sourcify", true)
-      |> Map.put("compiler_settings", settings)
-
-    %{
-      "params_to_publish" => params,
-      "abi" => abi,
-      "compilation_target_file_path" => compilation_target_file_path,
-      "compilation_target_file_name" => compilation_target_file_name,
-      "secondary_sources" => []
-    }
-  end
-
-  defp prepare_additional_source(address_hash_string, %{"name" => _name, "content" => content, "path" => path}) do
-    trimmed_path =
-      path
-      |> String.split("/")
-      |> Enum.slice(9..-1//-1)
-      |> Enum.join("/")
-
-    %{
-      "address_hash" => address_hash_string,
-      "file_name" => "/" <> trimmed_path,
-      "contract_source_code" => content
-    }
-  end
-
-  defp extract_primary_source_code(content, params) do
-    params
-    |> Map.put("contract_source_code", content)
-  end
+  defp valid_source?({path, %{"content" => content}}) when present_string(path) and is_binary(content), do: true
+  defp valid_source?(_), do: false
 
   defp config(module, key) do
     :explorer
@@ -429,20 +292,6 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
 
   defp verify_url_rust_microservice do
     "#{RustVerifierInterface.base_api_url()}" <> "/verifier/sourcify/sources:verify"
-  end
-
-  defp check_by_address_url do
-    "#{base_server_url()}" <> "/check-by-addresses"
-  end
-
-  defp get_metadata_url do
-    chain_id = config(__MODULE__, :chain_id)
-    "#{base_server_url()}" <> "/files/" <> chain_id
-  end
-
-  defp get_metadata_any_url do
-    chain_id = config(__MODULE__, :chain_id)
-    "#{base_server_url()}" <> "/files/any/" <> chain_id
   end
 
   def no_metadata_message, do: @no_metadata_message
