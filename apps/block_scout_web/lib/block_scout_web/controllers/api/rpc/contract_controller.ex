@@ -425,19 +425,10 @@ defmodule BlockScoutWeb.API.RPC.ContractController do
   end
 
   defp verify_and_publish(address_hash_string, files_array, conn) do
-    case Sourcify.verify(address_hash_string, files_array, nil) do
-      {:ok, _verified_status} ->
-        case Sourcify.check_by_address(address_hash_string) do
-          {:ok, _verified_status} ->
-            get_metadata_and_publish(address_hash_string, conn)
-
-          {:error, %{"error" => error}} ->
-            render(conn, :error, error: error)
-
-          {:error, error} ->
-            render(conn, :error, error: error)
-        end
-
+    with {:ok, _} <- Sourcify.verify(address_hash_string, files_array, nil),
+         {:ok, _} <- Sourcify.check_by_address(address_hash_string) do
+      get_metadata_and_publish(address_hash_string, conn)
+    else
       {:error, %{"error" => error}} ->
         render(conn, :error, error: error)
 
