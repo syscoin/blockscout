@@ -7,6 +7,7 @@ defmodule BlockScoutWeb.AddressContractVerificationTest do
 
   setup do
     bypass = Bypass.open()
+    compiler_url = Application.fetch_env!(:explorer, :solc_bin_api_url)
 
     configuration = Application.get_env(:explorer, Explorer.SmartContract.RustVerifierInterfaceBehaviour)
     Application.put_env(:explorer, Explorer.SmartContract.RustVerifierInterfaceBehaviour, enabled: false)
@@ -17,6 +18,7 @@ defmodule BlockScoutWeb.AddressContractVerificationTest do
 
     on_exit(fn ->
       Application.put_env(:explorer, Explorer.SmartContract.RustVerifierInterfaceBehaviour, configuration)
+      Application.put_env(:explorer, :solc_bin_api_url, compiler_url)
       Application.put_env(:tesla, :adapter, Explorer.Mock.TeslaAdapter)
     end)
 
