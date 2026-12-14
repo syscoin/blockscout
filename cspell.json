@@ -632,6 +632,7 @@
         "swal",
         "sweetalert",
         "Synthereum",
+        "syscoin",
         "tabindex",
         "tablist",
         "tabpanel",
@@ -766,6 +767,7 @@
         "zkevm",
         "zksolc",
         "zksync",
+        "zksys",
         "zstd"
     ],
     "enableFiletypes": [
