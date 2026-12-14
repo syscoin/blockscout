@@ -91,7 +91,8 @@ defmodule Explorer.SmartContract.SolcDownloader do
   end
 
   defp download(version) do
-    download_path = "https://solc-bin.ethereum.org/bin/soljson-#{version}.js"
+    base_url = Application.fetch_env!(:explorer, :solc_bin_api_url)
+    download_path = "#{base_url}/bin/soljson-#{version}.js"
 
     download_path
     |> HttpClient.get!([], timeout: 60_000, recv_timeout: 60_000)
