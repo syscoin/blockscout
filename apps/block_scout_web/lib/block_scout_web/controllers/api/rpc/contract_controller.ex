@@ -429,9 +429,6 @@ defmodule BlockScoutWeb.API.RPC.ContractController do
          {:ok, _} <- Sourcify.check_by_address(address_hash_string) do
       get_metadata_and_publish(address_hash_string, conn)
     else
-      {:error, %{"error" => error}} ->
-        render(conn, :error, error: error)
-
       {:error, error} ->
         render(conn, :error, error: error)
     end

@@ -41,12 +41,6 @@ defmodule Explorer.SmartContract.Solidity.PublishHelper do
             return_sourcify_error(conn, Sourcify.no_metadata_message(), address_hash_string, api_v2?)
         end
 
-      {:error, %{"error" => error}} ->
-        EventsPublisher.broadcast(
-          prepare_verification_error(error, address_hash_string, conn, api_v2?),
-          :on_demand
-        )
-
       {:error, error} ->
         EventsPublisher.broadcast(
           prepare_verification_error(error, address_hash_string, conn, api_v2?),
