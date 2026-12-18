@@ -2592,8 +2592,8 @@ defmodule BlockScoutWeb.Etherscan do
     name: "verify_via_sourcify",
     description: """
     Verify a contract through <a href="https://sourcify.dev">Sourcify</a>.<br/>
-    a) if smart-contract already verified on Sourcify, it will automatically fetch the data from the <a href="https://repo.sourcify.dev">repo</a><br/>
-    b) otherwise you have to upload source files and JSON metadata file(s).
+    Blockscout imports existing verifications from Sourcify v2.<br/>
+    For new submissions, upload the source files and JSON metadata. This requires the Rust smart contract verifier.
     <br/>
     <br/>
     <p class="api-doc-list-item-text">POST body example:</p>

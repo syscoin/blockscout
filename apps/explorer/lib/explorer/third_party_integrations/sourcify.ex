@@ -1,12 +1,11 @@
 defmodule Explorer.ThirdPartyIntegrations.Sourcify do
   @moduledoc """
-  Adapter for contracts verification with https://sourcify.dev/
+  Looks up contracts using Sourcify v2. New submissions require the Rust
+  smart contract verifier. Lookups remain available when it is disabled.
   """
 
-  alias Explorer.Helper, as: ExplorerHelper
   alias Explorer.HttpClient
   alias Explorer.SmartContract.{Helper, RustVerifierInterface}
-  alias Tesla.Multipart
 
   @post_timeout :timer.seconds(30)
   @no_metadata_message "Sourcify did not return metadata"
@@ -57,69 +56,19 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
   defp match_status(_), do: {:error, "Contract is not verified"}
 
   def verify(address_hash_string, files, chosen_contract) do
-    if RustVerifierInterface.enabled?() do
-      verify_via_rust_microservice(address_hash_string, files, chosen_contract)
+    if RustVerifierInterface.enabled?() && RustVerifierInterface.base_url() do
+      body =
+        %{
+          "chain" => config(__MODULE__, :chain_id),
+          "address" => address_hash_string,
+          "files" => prepare_body_for_microservice(files)
+        }
+        |> add_chosen_contract(chosen_contract)
+
+      submit(body)
     else
-      verify_via_sourcify_server(address_hash_string, files)
+      {:error, "New Sourcify submissions require the Rust smart contract verifier"}
     end
-  end
-
-  def verify_via_sourcify_server(address_hash_string, files) do
-    chain_id = config(__MODULE__, :chain_id)
-
-    multipart_text_params =
-      Multipart.new()
-      |> Multipart.add_field("chain", chain_id)
-      |> Multipart.add_field("address", address_hash_string)
-
-    multipart_body = prepare_body_for_sourcify(files, multipart_text_params)
-
-    http_post_request(verify_url(), multipart_body)
-  end
-
-  defp prepare_body_for_sourcify(files, multipart_text_params) when is_map(files) do
-    files
-    |> Enum.reduce(multipart_text_params, fn {name, content}, acc ->
-      if content do
-        acc
-        |> Multipart.add_file_content(content, name, name: "files")
-      else
-        acc
-      end
-    end)
-  end
-
-  defp prepare_body_for_sourcify(files, multipart_text_params) do
-    files
-    |> Enum.reduce(multipart_text_params, fn file, acc ->
-      if file do
-        acc
-        |> Multipart.add_file(file.path,
-          name: "files",
-          file_name: Path.basename(file.path)
-        )
-      else
-        acc
-      end
-    end)
-  end
-
-  def verify_via_rust_microservice(address_hash_string, files, chosen_contract) do
-    chain_id = config(__MODULE__, :chain_id)
-
-    body_params =
-      Map.new()
-      |> Map.put("chain", chain_id)
-      |> Map.put("address", address_hash_string)
-      |> add_chosen_contract(chosen_contract)
-
-    files_body = prepare_body_for_microservice(files)
-
-    body =
-      body_params
-      |> Map.put("files", files_body)
-
-    http_post_request_rust_microservice(verify_url_rust_microservice(), body)
   end
 
   defp add_chosen_contract(params, index) when is_binary(index) do
@@ -179,51 +128,17 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
     end
   end
 
-  def http_post_request(url, body) do
-    request = Tesla.post(url, body)
+  defp submit(body) do
+    url = "#{RustVerifierInterface.base_api_url()}/verifier/sourcify/sources:verify"
+    headers = [{"Content-Type", "application/json"}]
 
-    case request do
-      {:ok, %Tesla.Env{body: body}} ->
-        parse_verify_http_response(body)
-
-      _ ->
-        {:error, "Unexpected response from Sourcify verify method"}
-    end
-  end
-
-  def http_post_request_rust_microservice(url, body) do
-    request =
-      HttpClient.post(url, Jason.encode!(body), [{"Content-Type", "application/json"}], recv_timeout: @post_timeout)
-
-    case request do
-      {:ok, %{body: body, status_code: 200}} ->
-        parse_verify_http_response(body)
-
-      _ ->
-        {:error, "Unexpected response from Sourcify verify method"}
-    end
-  end
-
-  defp parse_verify_http_response(body) do
-    body_json = ExplorerHelper.decode_json(body)
-
-    case body_json do
-      # Success status from native Sourcify server
-      %{"result" => [%{"status" => "perfect"}]} ->
-        {:ok, body_json}
-
-      # Success status code from Rust microservice
-      %{"status" => "SUCCESS"} ->
-        {:ok, body_json}
-
-      %{"status" => "FAILURE", "message" => message} ->
-        {:error, message}
-
-      %{"result" => [%{"status" => unknown_status}]} ->
-        {:error, unknown_status}
-
-      body ->
-        {:error, body}
+    with {:ok, %{status_code: 200, body: response}} <-
+           HttpClient.post(url, Jason.encode!(body), headers, recv_timeout: @post_timeout),
+         {:ok, %{"status" => "SUCCESS"} = result} <- Jason.decode(response) do
+      {:ok, result}
+    else
+      {:ok, %{"status" => "FAILURE", "message" => message}} when is_binary(message) -> {:error, message}
+      _ -> {:error, "Unexpected response from Sourcify verify method"}
     end
   end
 
@@ -284,14 +199,6 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
 
   defp base_server_url do
     config(__MODULE__, :server_url)
-  end
-
-  defp verify_url do
-    "#{base_server_url()}" <> "/verify"
-  end
-
-  defp verify_url_rust_microservice do
-    "#{RustVerifierInterface.base_api_url()}" <> "/verifier/sourcify/sources:verify"
   end
 
   def no_metadata_message, do: @no_metadata_message
