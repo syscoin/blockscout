@@ -63,6 +63,7 @@ defmodule Explorer.ThirdPartyIntegrations.SourcifyV2Test do
     files = %{@target => "contract Storage {}", "metadata.json" => Jason.encode!(@metadata)}
 
     Bypass.expect_once(bypass, "POST", @upload_path, fn conn ->
+      assert Conn.get_req_header(conn, "x-api-key") == []
       {:ok, body, conn} = Conn.read_body(conn)
 
       assert Jason.decode!(body) == %{
@@ -76,6 +77,24 @@ defmodule Explorer.ThirdPartyIntegrations.SourcifyV2Test do
     end)
 
     assert {:ok, %{"status" => "SUCCESS"}} = Sourcify.verify(@address, files, "2")
+  end
+
+  test "uses the configured API key only for the Rust verifier", %{bypass: bypass} do
+    config = Application.fetch_env!(:explorer, RustVerifierInterfaceBehaviour)
+    Application.put_env(:explorer, RustVerifierInterfaceBehaviour, Keyword.put(config, :api_key, "test-key"))
+
+    Bypass.expect_once(bypass, "POST", @upload_path, fn conn ->
+      assert Conn.get_req_header(conn, "x-api-key") == ["test-key"]
+      Conn.resp(conn, 200, Jason.encode!(%{"status" => "SUCCESS"}))
+    end)
+
+    Bypass.expect_once(bypass, "GET", @path, fn conn ->
+      assert Conn.get_req_header(conn, "x-api-key") == []
+      Conn.resp(conn, 200, Jason.encode!(@reply))
+    end)
+
+    assert {:ok, _} = Sourcify.verify(@address, %{@target => "contract Storage {}"}, nil)
+    assert {:ok, @reply} = Sourcify.check_by_address(@address)
   end
 
   test "does not retry an unavailable verifier through Sourcify", %{bypass: bypass} do

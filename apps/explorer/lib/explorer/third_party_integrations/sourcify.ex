@@ -7,7 +7,6 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
   alias Explorer.HttpClient
   alias Explorer.SmartContract.{Helper, RustVerifierInterface}
 
-  @post_timeout :timer.seconds(30)
   @no_metadata_message "Sourcify did not return metadata"
   @failed_verification_message "Unsuccessful Sourcify verification"
 
@@ -65,7 +64,7 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
         }
         |> add_chosen_contract(chosen_contract)
 
-      submit(body)
+      RustVerifierInterface.verify_sourcify(body)
     else
       {:error, "New Sourcify submissions require the Rust smart contract verifier"}
     end
@@ -125,20 +124,6 @@ defmodule Explorer.ThirdPartyIntegrations.Sourcify do
       |> Jason.encode!()
     else
       content
-    end
-  end
-
-  defp submit(body) do
-    url = "#{RustVerifierInterface.base_api_url()}/verifier/sourcify/sources:verify"
-    headers = [{"Content-Type", "application/json"}]
-
-    with {:ok, %{status_code: 200, body: response}} <-
-           HttpClient.post(url, Jason.encode!(body), headers, recv_timeout: @post_timeout),
-         {:ok, %{"status" => "SUCCESS"} = result} <- Jason.decode(response) do
-      {:ok, result}
-    else
-      {:ok, %{"status" => "FAILURE", "message" => message}} when is_binary(message) -> {:error, message}
-      _ -> {:error, "Unexpected response from Sourcify verify method"}
     end
   end
 
