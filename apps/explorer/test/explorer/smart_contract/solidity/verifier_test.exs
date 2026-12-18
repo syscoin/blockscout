@@ -1,5 +1,5 @@
 defmodule Explorer.SmartContract.Solidity.VerifierTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
   use Explorer.DataCase
 
   use Utils.CompileTimeEnvHelper, chain_type: [:explorer, :chain_type]
@@ -69,11 +69,12 @@ defmodule Explorer.SmartContract.Solidity.VerifierTest do
     setup do
       configuration = Application.get_env(:explorer, Explorer.SmartContract.RustVerifierInterfaceBehaviour)
       Application.put_env(:explorer, Explorer.SmartContract.RustVerifierInterfaceBehaviour, enabled: false)
+      adapter = Application.fetch_env!(:tesla, :adapter)
       Application.put_env(:tesla, :adapter, Tesla.Adapter.Mint)
 
       on_exit(fn ->
         Application.put_env(:explorer, Explorer.SmartContract.RustVerifierInterfaceBehaviour, configuration)
-        Application.put_env(:tesla, :adapter, Explorer.Mock.TeslaAdapter)
+        Application.put_env(:tesla, :adapter, adapter)
       end)
     end
 

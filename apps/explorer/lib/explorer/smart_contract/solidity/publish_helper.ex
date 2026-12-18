@@ -33,14 +33,13 @@ defmodule Explorer.SmartContract.Solidity.PublishHelper do
       get_metadata_and_publish(address_hash_string, conn, api_v2?)
     else
       {:error, "partial"} ->
-        {:ok, status, metadata} = Sourcify.check_by_address_any(address_hash_string)
-        process_metadata_and_publish(address_hash_string, metadata, status == "partial", conn, api_v2?)
+        case Sourcify.check_by_address_any(address_hash_string) do
+          {:ok, status, metadata} ->
+            process_metadata_and_publish(address_hash_string, metadata, status == "partial", conn, api_v2?)
 
-      {:error, %{"error" => error}} ->
-        EventsPublisher.broadcast(
-          prepare_verification_error(error, address_hash_string, conn, api_v2?),
-          :on_demand
-        )
+          {:error, _} ->
+            return_sourcify_error(conn, Sourcify.no_metadata_message(), address_hash_string, api_v2?)
+        end
 
       {:error, error} ->
         EventsPublisher.broadcast(

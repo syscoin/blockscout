@@ -1803,6 +1803,12 @@ msgstr ""
 msgid "Forum"
 msgstr ""
 
+#: lib/block_scout_web/views/address_view.ex:82
+#: lib/block_scout_web/views/address_view.ex:82
+#, elixir-autogen, elixir-format
+msgid "Frame transaction"
+msgstr ""
+
 #: lib/block_scout_web/templates/address_internal_transaction/index.html.eex:38
 #: lib/block_scout_web/templates/address_internal_transaction/index.html.eex:38
 #: lib/block_scout_web/templates/address_token_transfer/index.html.eex:40

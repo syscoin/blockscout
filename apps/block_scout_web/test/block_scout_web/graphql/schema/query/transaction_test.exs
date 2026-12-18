@@ -2,6 +2,18 @@ defmodule BlockScoutWeb.GraphQL.Schema.Query.TransactionTest do
   use BlockScoutWeb.ConnCase
 
   describe "transaction field" do
+    test "zkSYS Frame signature fields are null", %{conn: conn} do
+      previous = Application.get_env(:block_scout_web, :chain_id)
+      on_exit(fn -> Application.put_env(:block_scout_web, :chain_id, previous) end)
+      Application.put_env(:block_scout_web, :chain_id, "5757")
+
+      tx = insert(:transaction, type: 6, r: 0, s: 0, v: 0)
+      query = "query ($hash: FullHash!) { transaction(hash: $hash) { r s v } }"
+      response = get(conn, "/api/v1/graphql", query: query, variables: %{"hash" => to_string(tx.hash)})
+
+      assert get_in(json_response(response, 200), ["data", "transaction"]) == %{"r" => nil, "s" => nil, "v" => nil}
+    end
+
     test "with valid argument 'hash', returns all expected fields", %{conn: conn} do
       block = insert(:block)
 

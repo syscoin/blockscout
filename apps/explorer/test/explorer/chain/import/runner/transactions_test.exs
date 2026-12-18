@@ -6,6 +6,42 @@ defmodule Explorer.Chain.Import.Runner.TransactionsTest do
   alias Explorer.Chain.Import.Runner.Transactions
 
   describe "run/1" do
+    test "stores a zkSYS Frame without publishing an ECDSA signature" do
+      previous = Application.get_env(:block_scout_web, :chain_id)
+      on_exit(fn -> Application.put_env(:block_scout_web, :chain_id, previous) end)
+      Application.put_env(:block_scout_web, :chain_id, "5757")
+
+      hash = "0x" <> String.duplicate("ab", 32)
+
+      params =
+        EthereumJSONRPC.Transaction.elixir_to_params(%{
+          "type" => 6,
+          "chainId" => 5757,
+          "frameProfile" => "eip8141",
+          "frames" => [%{"mode" => "0x2", "target" => "0x" <> String.duplicate("12", 20)}],
+          "from" => "0x" <> String.duplicate("34", 20),
+          "to" => nil,
+          "hash" => hash,
+          "input" => "0x",
+          "nonce" => 0,
+          "value" => 1,
+          "gas" => 100_000,
+          "gasPrice" => 1,
+          "maxFeePerGas" => 1,
+          "maxPriorityFeePerGas" => 0,
+          "blockHash" => nil,
+          "blockNumber" => nil,
+          "transactionIndex" => nil
+        })
+
+      changes = Transaction.changeset(%Transaction{}, params).changes
+      assert {:ok, _} = run_transactions([changes])
+      assert [%{type: 6}] = Explorer.Etherscan.list_pending_transactions(changes.to_address_hash)
+      assert {:ok, %{"type" => "0x6", "to" => nil} = rpc} = Explorer.EthRPC.eth_get_transaction_by_hash(hash)
+      assert Map.take(rpc, ~w(r s v yParity)) == %{}
+      assert {:ok, nil} = Explorer.EthRPC.eth_get_transaction_receipt(hash)
+    end
+
     test "transaction's created_contract_code_indexed_at is modified on update" do
       %Address{hash: address_hash} = insert(:address)
 

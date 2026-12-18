@@ -3,7 +3,11 @@ defmodule BlockScoutWeb.GraphQL.Resolvers.Transaction do
 
   alias Absinthe.Relay.Connection
   alias Explorer.{GraphQL, Repo}
-  alias Explorer.Chain.{Address, TokenTransfer}
+  alias Explorer.Chain.{Address, TokenTransfer, Transaction}
+
+  def signature_field(transaction, field) do
+    {:ok, if(Transaction.zksys_frame?(transaction), do: nil, else: Map.fetch!(transaction, field))}
+  end
 
   def get_by(_, %{hash: hash}, _),
     do: GraphQL.get_transaction_by_hash(hash)

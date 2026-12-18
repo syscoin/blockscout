@@ -93,6 +93,7 @@ defmodule EthereumJSONRPC.Transaction do
             | String.t()
             | non_neg_integer()
             | [SignedAuthorization.params()]
+            | [map()]
             | nil
         }
 
@@ -155,6 +156,7 @@ defmodule EthereumJSONRPC.Transaction do
             | EthereumJSONRPC.quantity()
             | String.t()
             | [SignedAuthorization.t()]
+            | [map()]
             | nil
         }
 
@@ -307,7 +309,35 @@ defmodule EthereumJSONRPC.Transaction do
     elixir
     |> do_elixir_to_params()
     |> chain_type_fields(elixir)
+    |> index_frame_target(elixir)
   end
+
+  # zkSYS leaves the envelope recipient null. Only SENDER calls identify the
+  # account's actions. PROOF, factory setup, VERIFY and self-rotation do not.
+  defp index_frame_target(
+         %{type: 6, to_address_hash: nil, from_address_hash: sender} = params,
+         %{"chainId" => 5757, "frameProfile" => "eip8141", "frames" => frames}
+       )
+       when is_list(frames) and is_binary(sender) do
+    # Frames carry no ECDSA signature. The shared transactions table requires r, s and v.
+    params = Map.merge(%{r: 0, s: 0, v: 0}, params)
+    sender = String.downcase(sender)
+
+    targets =
+      for %{"mode" => "0x2", "target" => target} <- frames,
+          is_binary(target),
+          address = String.downcase(target),
+          address != sender,
+          uniq: true,
+          do: address
+
+    case targets do
+      [target] -> put_if_present(params, %{to: target}, [{:to, :to_address_hash, %{validation: :address_hash}}])
+      _ -> params
+    end
+  end
+
+  defp index_frame_target(params, _), do: params
 
   # Converts a map of the transaction parameters to the map with the corresponding atom parameters.
   #
@@ -700,7 +730,7 @@ defmodule EthereumJSONRPC.Transaction do
   #
   # "txType": to avoid FunctionClauseError when indexing Wanchain
   defp entry_to_elixir({key, value})
-       when key in ~w(blockHash condition creates from hash input jsonrpc publicKey raw to txType executionNode requestRecord blobVersionedHashes requestId),
+       when key in ~w(blockHash condition creates from hash input jsonrpc publicKey raw to txType executionNode requestRecord blobVersionedHashes requestId frameProfile frames),
        do: {key, value}
 
   # specific to Nethermind client

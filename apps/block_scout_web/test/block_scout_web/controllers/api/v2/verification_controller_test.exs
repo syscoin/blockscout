@@ -129,10 +129,6 @@ defmodule BlockScoutWeb.API.V2.VerificationControllerTest do
       end
 
       test "success verification", %{conn: conn} do
-        before = Application.get_env(:explorer, :solc_bin_api_url)
-
-        Application.put_env(:explorer, :solc_bin_api_url, "https://solc-bin.ethereum.org")
-
         path = File.cwd!() <> "/../explorer/test/support/fixture/smart_contract/solidity_0.5.9_smart_contract.sol"
         contract = File.read!(path)
 
@@ -179,15 +175,9 @@ defmodule BlockScoutWeb.API.V2.VerificationControllerTest do
                          topic: ^topic
                        },
                        :timer.seconds(300)
-
-        Application.put_env(:explorer, :solc_bin_api_url, before)
       end
 
       test "get error on empty contract name", %{conn: conn} do
-        before = Application.get_env(:explorer, :solc_bin_api_url)
-
-        Application.put_env(:explorer, :solc_bin_api_url, "https://solc-bin.ethereum.org")
-
         contract_address = insert(:contract_address, contract_code: "0x01")
 
         :transaction
@@ -222,8 +212,6 @@ defmodule BlockScoutWeb.API.V2.VerificationControllerTest do
                          topic: ^topic
                        },
                        :timer.seconds(2)
-
-        Application.put_env(:explorer, :solc_bin_api_url, before)
       end
     end
 
@@ -308,10 +296,6 @@ defmodule BlockScoutWeb.API.V2.VerificationControllerTest do
       end
 
       test "success verification", %{conn: conn} do
-        before = Application.get_env(:explorer, :solc_bin_api_url)
-
-        Application.put_env(:explorer, :solc_bin_api_url, "https://solc-bin.ethereum.org")
-
         path = File.cwd!() <> "/../explorer/test/support/fixture/smart_contract/vyper.vy"
         contract = File.read!(path)
 
@@ -353,8 +337,6 @@ defmodule BlockScoutWeb.API.V2.VerificationControllerTest do
                          topic: ^topic
                        },
                        :timer.seconds(300)
-
-        Application.put_env(:explorer, :solc_bin_api_url, before)
       end
 
       test "blueprint contract verification", %{conn: conn} do
@@ -460,10 +442,6 @@ defmodule BlockScoutWeb.API.V2.VerificationControllerTest do
     end
 
     test "success verification", %{conn: conn} do
-      before = Application.get_env(:explorer, :solc_bin_api_url)
-
-      Application.put_env(:explorer, :solc_bin_api_url, "https://solc-bin.ethereum.org")
-
       path = File.cwd!() <> "/../explorer/test/support/fixture/smart_contract/standard_input.json"
       json = File.read!(path)
 
@@ -524,8 +502,6 @@ defmodule BlockScoutWeb.API.V2.VerificationControllerTest do
                        topic: ^topic
                      },
                      :timer.seconds(300)
-
-      Application.put_env(:explorer, :solc_bin_api_url, before)
     end
   end
 

@@ -1466,6 +1466,9 @@ defmodule Explorer.Chain.Transaction do
     |> Repo.stream_reduce(initial, reducer)
   end
 
+  def zksys_frame?(%{type: 6}), do: Application.get_env(:block_scout_web, :chain_id) == "5757"
+  def zksys_frame?(_), do: false
+
   @doc """
   Returns true if the transaction is a Rootstock REMASC transaction.
   """
